@@ -51,6 +51,7 @@ public static class SdfPetRenderer
         public float Clip;
         public float Toon;
         public float[] Line = { 0.5f, 0.28f, 0.12f };
+        public float LineW = 1f;
         public float[] Shade = { 0.98f, 0.86f, 0.80f };
         public float[] Stripe = { 0.88f, 0.66f, 0.46f };
         public float YawCos = 1f, YawSin;
@@ -69,6 +70,7 @@ public static class SdfPetRenderer
             Shadow = pet.Hold == HoldState.Carried || pet.Animation == "swim" ? 0f : 1f,
             Clip = pet.Animation == "swim" ? 1f : 0f,
             Toon = PetRenderer.Toon ? 1f : 0f,
+            LineW = PetRenderer.LineWidth(pet),
             Line = new[] { PetRenderer.LineColor(pet).R, PetRenderer.LineColor(pet).G, PetRenderer.LineColor(pet).B },
             Shade = new[] { PetRenderer.ShadeTint(pet).R, PetRenderer.ShadeTint(pet).G, PetRenderer.ShadeTint(pet).B },
             Stripe = new[] { PetRenderer.StripeTint(pet).R, PetRenderer.StripeTint(pet).G, PetRenderer.StripeTint(pet).B },
@@ -217,6 +219,7 @@ public static class SdfPetRenderer
             ["uClip"] = f.Clip,
             ["uToon"] = f.Toon,
             ["uLine"] = f.Line,
+            ["uLineW"] = f.LineW,
             ["uShade"] = f.Shade,
             ["uStripe"] = f.Stripe,
             ["uYaw"] = new[] { f.YawCos, f.YawSin },
@@ -330,6 +333,7 @@ uniform float uCurl;
 uniform float uClip;
 uniform float uToon;
 uniform float3 uLine;
+uniform float uLineW;
 uniform float3 uShade;
 uniform float3 uStripe;
 uniform float2 uFoot;
@@ -667,7 +671,7 @@ half4 main(float2 coord) {
     // Cartoon: a solid outline a couple of pixels wide around the silhouette instead of the fur halo.
     bool outlineOnly = false;
     if (uToon > 0.5 && !hit) {
-        alpha = 1.0 - sstep(uPix * 1.8, uPix * 2.8, minD);
+        alpha = 1.0 - sstep(uPix * 1.8 * uLineW, uPix * 2.8 * uLineW, minD);
         outlineOnly = true;
     }
 
@@ -725,7 +729,7 @@ half4 main(float2 coord) {
                 col += sstep(0.62, 0.7, rim) * sstep(0.1, 0.4, n.y) * 0.07;       // soft rim light on top edges
             }
             // Inner contour where the surface turns away from the viewer.
-            float edge = 1.0 - sstep(0.16, 0.28, -dot(n, v));
+            float edge = 1.0 - sstep(0.16 * uLineW, 0.28 * uLineW, -dot(n, v));
             col = mix(col, uLine, edge);
         }
         col = pow(clamp(col, 0.0, 1.0), float3(0.95));

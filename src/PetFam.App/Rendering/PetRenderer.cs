@@ -42,6 +42,13 @@ public static class PetRenderer
         var a = new Dims(a0.BodyLen * look.BodyLen * z, a0.BodyR * look.BodyR * z, a0.ShoulderH * look.Legs * z, a0.HipH * look.Legs * z,
             a0.L1 * look.Legs * z, a0.L2 * look.Legs * z, a0.HeadR * look.Head * (0.35f + 0.65f * z), a0.Neck * z,
             a0.Muzzle * (look.Face == FaceKind.Fox ? 1.6f : 1f) * look.Snout);
+        // Dogs are drawn like their character sheets: a big round head on a short, stubby body.
+        if (pet.Species == PetSpecies.Dog && Toon)
+            a = a with
+            {
+                HeadR = a.HeadR * 1.3f, BodyLen = a.BodyLen * 0.84f,
+                ShoulderH = a.ShoulderH * 0.9f, HipH = a.HipH * 0.9f, L1 = a.L1 * 0.9f, L2 = a.L2 * 0.9f,
+            };
         var g = pet.Growth.BodyGrowth;
         const float j = Growth.JuniorAt / (float)Growth.AdultAt;
         // Body length, body radius, legs, head, neck, muzzle, relative to the adult.
@@ -83,6 +90,9 @@ public static class PetRenderer
         static float Ratio(uint a, uint b, int shift) => Math.Clamp((a >> shift & 0xFF) / (float)Math.Max(1, b >> shift & 0xFF), 0.15f, 1f);
         return (Ratio(m, fur, 16), Ratio(m, fur, 8), Ratio(m, fur, 0));
     }
+
+    /// <summary>How bold the cartoon outline is: the sheet dogs have a thick one.</summary>
+    public static float LineWidth(Pet pet) => pet.Species == PetSpecies.Dog ? 1.25f : 1f;
 
     public static (float R, float G, float B) LineColor(Pet pet)
     {
@@ -2271,6 +2281,7 @@ public static class PetRenderer
     /// </summary>
     private static void BuildCoat(Scene s, Dims d, Style style, Pose p, BreedLook look, V3 trunkA, V3 trunkB)
     {
+        var dog = Toon && look.Ears is EarKind.DogErect or EarKind.DogFloppy or EarKind.DogLongFloppy;
         var r = d.BodyR;
         var keepK = s.K;
         var keepStripe = s.Stripe;
@@ -2281,7 +2292,7 @@ public static class PetRenderer
             case CoatKind.Fluffy:
                 // A big ruff of fur round the neck and chest (Pomeranian, Husky, Shiba, Jindo) and a fluffy rump.
                 s.K = 4;
-                s.Sphere(neck + new V3(r * 0.15, -r * 0.1, 0), r * 1.12, Mix(style.Fur, style.Chest, 0.5));
+                s.Sphere(neck + new V3(r * 0.15, -r * 0.1, 0), r * 1.12, Mix(style.Fur, style.Chest, dog ? 0.9 : 0.5));
                 s.Sphere(trunkA + new V3(-r * 0.2, r * 0.1, 0), r * 1.1, style.Fur);
                 break;
             case CoatKind.Long:
@@ -2637,7 +2648,9 @@ public static class PetRenderer
                 }
             }
             var plume = look.Tail == TailKind.DogPlume ? 0.6 : 0.5;
-            var colors = new[] { style.Fur, style.Fur, Mix(style.Fur, style.Chest, 0.6) };
+            var colors = look.TailTip is { } pale
+                ? new[] { Mix(style.Fur, BreedLook.C(pale), 0.5), BreedLook.C(pale), BreedLook.C(pale) }
+                : new[] { style.Fur, style.Fur, Mix(style.Fur, style.Chest, 0.6) };
             for (var i = 0; i < pts.Count - 1; i++)
             {
                 var ra = d.BodyR * (plume - 0.06 * i);
@@ -2738,17 +2751,22 @@ public static class PetRenderer
         var persian = pet.Species == PetSpecies.Cat;
         var look = BreedLook.Of(pet);
         var point = PointOf(pet, look) is { } pc ? BreedLook.C(pc) : (Color?)null;
+        var sheetDog = !persian && Toon;
+        // A head or ears in another colour than the body (French Bulldog, Shih Tzu), unless the user picked a coat.
+        Color? Own(uint? rgb) => rgb is { } v && pet.Coat?.Fur is null ? Darken(BreedLook.C(v), 0.35 * pet.Appearance.Wet) : null;
+        var headCol = Own(look.HeadColor) ?? style.Fur;
+        var earOwn = Own(look.EarColor);
         s.Stripe = persian && look.Stripes && !Toon ? 0.8 : 0;
-        s.Sphere(h, r, style.Fur, k: 3);
+        s.Sphere(h, r, headCol, k: 3);
         s.Stripe = 0;
 
         // Fluff: a Poodle's topknot, a Bichon's round cloud of a head, a Persian's ruff.
         if (look.HeadFluff > 0)
         {
             var f = look.HeadFluff;
-            s.Sphere(At(-0.12, 0.62, 0), r * (0.55 + 0.35 * f), Lighten(style.Fur, 0.04), k: 4);
-            s.Sphere(At(-0.2, 0.05, 0.62), r * (0.4 + 0.3 * f), style.Fur, edge: false, k: 4);
-            s.Sphere(At(-0.2, 0.05, -0.62), r * (0.4 + 0.3 * f), style.Fur, edge: false, k: 4);
+            s.Sphere(At(-0.12, 0.62, 0), r * (0.55 + 0.35 * f), Lighten(headCol, 0.04), k: 4);
+            s.Sphere(At(-0.2, 0.05, 0.62), r * (0.4 + 0.3 * f), headCol, edge: false, k: 4);
+            s.Sphere(At(-0.2, 0.05, -0.62), r * (0.4 + 0.3 * f), headCol, edge: false, k: 4);
         }
 
         // Colourpoint (Ragdoll): a darker mask around the eyes and nose.
@@ -2764,6 +2782,10 @@ public static class PetRenderer
         if (look.Cap)
             s.Sphere(At(-0.35, 0.5, 0), r * 0.6, style.Saddle, edge: false, k: 2.5);
 
+        // A pale face under a dark crown (Husky) or between dark ears (Shih Tzu): the eyes, cheeks and muzzle sit in it.
+        if (look.FaceMask)
+            s.Sphere(At(0.38, -0.2, 0), r * 0.7, style.Chest, edge: false, k: 2.2);
+
         // Fluffy cheeks in the chest colour; a Shiba's or Jindo's pale "urajiro" cheeks.
         var cheek = persian || look.Face == FaceKind.Fox ? style.Chest : Mix(style.Fur, style.Chest, 0.35);
         // Chubby breeds (British Shorthair) get big round jowls.
@@ -2775,7 +2797,24 @@ public static class PetRenderer
 
         // A Corgi's white blaze up the forehead.
         if (look.Blaze)
-            s.AddSdf(At(0.78, 0.0, 0), At(0.2, 0.92, 0), r * 0.13, r * 0.2, style.Belly, k: 1.5);
+        {
+            if (sheetDog)
+            {
+                // A stripe from the muzzle up between the eyes to the crown, lying on the surface of the head.
+                s.AddSdf(At(0.93, 0.05, 0), At(0.76, 0.5, 0), r * 0.19, r * 0.17, style.Belly, k: 1.0);
+                s.AddSdf(At(0.76, 0.5, 0), At(0.46, 0.84, 0), r * 0.17, r * 0.12, style.Belly, k: 1.0);
+            }
+            else s.AddSdf(At(0.78, 0.0, 0), At(0.2, 0.92, 0), r * 0.13, r * 0.2, style.Belly, k: 1.5);
+        }
+
+        // A tuft of hair standing on the crown (Maltese, Shih Tzu).
+        if (look.Topknot && Worn(pet, OutfitSlot.Head) is null)
+        {
+            var knot = At(-0.12, 1.02 + 0.2 * look.HeadFluff, 0);
+            s.Sphere(knot, r * 0.17, style.Belly, k: 1.5);
+            foreach (var lean in new[] { -1.0, 0, 1.0 })
+                s.AddSdf(knot, knot + up * (r * (lean == 0 ? 0.36 : 0.26)) + side * (lean * r * 0.3), r * 0.15, r * 0.11, style.Belly, k: 1.2);
+        }
 
         // A topknot tied with a bow (Maltese).
         if (look.Bow is { } bowRgb && Worn(pet, OutfitSlot.Head) is null)
@@ -2791,10 +2830,11 @@ public static class PetRenderer
         // Pale eyebrow spots (Shiba, Jindo, Husky).
         if (look.Brows)
             foreach (var sign in new[] { -1, 1 })
-                s.Sphere(At(0.7, 0.6, sign * 0.38), r * 0.1, style.Chest, edge: false, k: 0, gloss: 0);
+                s.Sphere(At(0.7, 0.6, sign * 0.38), r * (sheetDog ? 0.12 : 0.1), style.Chest, edge: false, k: 0, gloss: 0);
 
         // Muzzle and nose: Persian face is flat with the nose high between the eyes; Pomeranian has a short fox muzzle.
         var mouthF = 0.95;
+        V3? smileAt = null;
         if (persian)
         {
             // A Persian's flat face: muzzle and nose pulled in toward the eyes.
@@ -2854,13 +2894,16 @@ public static class PetRenderer
         {
             // Dogs: a muzzle built from the breed's measurements. Length (a Dachshund's long nose, a Frenchie's
             // pushed-in one), width and depth (a Golden's broad muzzle, a Poodle's fine one), hanging lips, colour.
-            var muzLen = look.Snout;
+            var muzLen = look.Snout * (Toon ? 0.6 : 1);
             var mw = look.MuzzleW;
             var mh = look.MuzzleH;
             var snoutCol = look.MuzzleColor is { } mcol ? BreedLook.C(mcol)
                 : look.PaleSnout ? style.Chest : Mix(style.Fur, style.Chest, 0.3);
             var tip = 0.95 + 0.62 * muzLen;
             var down = (fwd - up * 0.15).Normalized;
+            // A flat face with a dark mask (Pug, French Bulldog): the mask spreads round the nose and mouth.
+            if (sheetDog && look.Face == FaceKind.Flat && look.MuzzleColor is not null)
+                s.Sphere(At(0.72, -0.28, 0), r * 0.5, snoutCol, edge: false, k: 1.5);
             // Bridge of the nose, tapering from the stop to the nose.
             s.AddSdf(At(0.5, -0.1, 0), At(tip - 0.1, -0.2 - 0.04 * muzLen, 0), r * 0.34 * mw, r * 0.2 * Math.Min(1.0, mw), snoutCol, k: 2);
             // Upper lip and the front of the muzzle: wide and flat in front, broad on broad-faced breeds.
@@ -2880,7 +2923,8 @@ public static class PetRenderer
                     s.Ellipsoid(At(tip - 0.3, -0.5, sign * 0.2 * mw), down, up, r * 0.2, r * (0.1 + 0.14 * look.Jowls), r * 0.14, snoutCol, k: 1.5);
             s.Sphere(At(tip, -0.2 - 0.04 * muzLen, 0), r * (0.12 + 0.05 * mw), style.Nose, edge: false, k: 0, gloss: 0.9);
             mouthF = tip - 0.3;
-            if (Toon && p.Mouth < 0.05)
+            smileAt = Lip(0.74, -0.68, 0);
+            if (Toon && p.Mouth < 0.5)
             {
                 // The drawn dog mouth: a short line down from the nose, curving out to each side.
                 var lineCol = Mix(style.Dark, style.Nose, 0.5);
@@ -2891,9 +2935,19 @@ public static class PetRenderer
                     s.AddSdf(mid, Lip(0.42, -0.58, sign * 0.7), lw, lw * 0.8, lineCol, k: 0, gloss: 0);
             }
         }
-        if (p.Mouth > 0.05)
+        // The sheet dogs smile with their mouths open whenever they are awake.
+        var smile = sheetDog && p.Mouth < 0.05 && p.Eyes != Eye.Closed && smileAt is not null;
+        if (smile)
+        {
+            // A little open mouth on the front of the muzzle, under the nose, with the tongue showing in it.
+            var m = smileAt!.Value;
+            s.Sphere(m, r * 0.15, Color.FromRgb(0x7A, 0x2E, 0x2E), edge: false, k: 0, gloss: 0);
+            s.Sphere(m - up * (r * 0.07) + fwd * (r * 0.02), r * 0.115, Color.FromRgb(0xF4, 0x84, 0x8E), edge: false, k: 0, gloss: 0.2);
+        }
+        else if (p.Mouth > 0.05)
             s.Sphere(At(mouthF, -0.52, 0), r * 0.22 * p.Mouth + r * 0.08, Color.FromRgb(0x4A, 0x2A, 0x2A), edge: false, k: 0);
-        if (p.Tongue)
+        if (smile) { }
+        else if (p.Tongue)
             s.Sphere(At(mouthF, -0.68, 0), r * 0.2, Color.FromRgb(0xE8, 0x70, 0x7F), edge: false, k: 0, gloss: 0.5);
         s.K = 1.5;
 
@@ -2902,7 +2956,7 @@ public static class PetRenderer
         foreach (var sign in new[] { -1, 1 })
         {
             var tilt = p.EarBack * 0.5 + flap * 0.12;
-            var earColor = point ?? style.Fur;
+            var earColor = point ?? earOwn ?? headCol;
             if (look.Ears == EarKind.CatFolded)
             {
                 // Scottish Fold: small ears folded forward and down like a little cap.
@@ -2960,7 +3014,7 @@ public static class PetRenderer
                 var tip = At(-0.02 - tilt * 0.7, -0.14 - drop + tilt * 0.5, sign * (0.94 * size + swing * 1.4));
                 // Pale coats get ears in the coat colour (a white Maltese has white ears), others a shade darker.
                 var pale = style.Fur.R + style.Fur.G + style.Fur.B > 690;
-                var ear = pale ? style.Fur : Mix(style.Fur, style.Dark, 0.22);
+                var ear = earOwn ?? (pale ? style.Fur : Mix(style.Fur, style.Dark, 0.22));
                 var keep = s.K;
                 s.K = 0.5;                                     // a crisp crease where the ear meets the head
                 s.Chain(new[] { earRoot, fold, hang, tip }, r * 0.17 * size, r * (longEar ? 0.34 : 0.27) * size, ear);
@@ -2983,7 +3037,7 @@ public static class PetRenderer
             // A dog's eye ball sits as deep as its size: a small eye (Shiba, Husky) nearer the surface, so the same
             // share of it shows as of a big one. Sunk at the big eye's depth it vanished into the head.
             if (!persian)
-                ec = h + (ec - h).Normalized * (r * (1 - 0.66 * 0.25 * look.EyeSize));
+                ec = h + (ec - h).Normalized * (r * (1 - 0.66 * (Toon ? 0.3 : 0.25) * look.EyeSize));
             var outward = (ec - h).Normalized;
             // The cartoon eye pokes out past the head outline, so an eye on the far side of a face turned
             // away from the viewer would show as a dark notch on the back of the head. Leave it out.
@@ -3005,7 +3059,7 @@ public static class PetRenderer
                 default:
                 {
                     var wide = p.Eyes == Eye.Wide;
-                    var er = r * (persian ? (Toon ? (wide ? 0.41 : 0.38) : (wide ? 0.42 : 0.38)) : (wide ? 0.28 : 0.25)) * look.EyeSize
+                    var er = r * (persian ? (Toon ? (wide ? 0.41 : 0.38) : (wide ? 0.42 : 0.38)) : Toon ? (wide ? 0.33 : 0.3) : (wide ? 0.28 : 0.25)) * look.EyeSize
                              * (1 + 0.12 * (1 - pet.Growth.BodyGrowth));   // baby eyes are bigger for the head
                     var gaze = (fwd * 0.9 + outward * 0.3 + up * 0.05).Normalized;
                     // Clip to the head surface so the eye sits flush in the face like a drawn-on eye, not a bulging ball.
@@ -3016,6 +3070,22 @@ public static class PetRenderer
                 }
             }
         }
+
+        // Pink blush on the cheeks, under the outer corner of each eye, laid flat on the fur.
+        if (sheetDog)
+            foreach (var sign in new[] { -1, 1 })
+            {
+                var dir = (At(0.6, -0.22, sign * 0.74) - h).Normalized;
+                // How far out the surface is: the head ball or the cheek ball, whichever sticks out further.
+                var cc = At(cf, cu, cs * sign) - h;
+                var along = cc.X * dir.X + cc.Y * dir.Y + cc.Z * dir.Z;
+                var cr = r * 0.5 * jowl;
+                var disc = along * along - (cc.X * cc.X + cc.Y * cc.Y + cc.Z * cc.Z - cr * cr);
+                var surf = Math.Max(r, disc > 0 ? along + Math.Sqrt(disc) : 0);
+                var across = Cross(up, dir).Normalized;
+                s.Ellipsoid(h + dir * (surf - r * 0.01), across, Cross(dir, across).Normalized, r * 0.19, r * 0.12, r * 0.05,
+                    Mix(cheek, Color.FromRgb(0xF4, 0x86, 0x8C), 0.6), k: 0.7);
+            }
 
         // Whiskers fanning out from the muzzle (drawn as lines on top of the 3D body): cats only, in the fur style.
         // The cartoon kitten has whisker dots instead, and dogs have none (whiskers made the puppy look like a cat).
