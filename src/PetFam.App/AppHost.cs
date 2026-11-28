@@ -182,6 +182,14 @@ public sealed partial class AppHost
                 catch (Exception ex) { AppLog.Write("Door/peek sheet failed: " + ex); }
             }, TimeSpan.FromSeconds(1));
 
+        if (Environment.GetEnvironmentVariable("PETFAM_DOG_SHEET") == "1")
+            DispatcherTimer.RunOnce(() =>
+            {
+                var path = Path.Combine(AppLog.DataDirectory, "dog-sheet.png");
+                try { PoseSheet.SaveDogSheet(path); AppLog.Write("Dog sheet saved: " + path); }
+                catch (Exception ex) { AppLog.Write("Dog sheet failed: " + ex); }
+            }, TimeSpan.FromSeconds(1));
+
         if (Environment.GetEnvironmentVariable("PETFAM_BREED_SHEET") == "1")
             PoseSheet.QueueBreedSheet(Path.Combine(AppLog.DataDirectory, "breed-sheet.png"));
 

@@ -151,9 +151,28 @@ public sealed class PetSprite : Control
         clip?.Dispose();
     }
 
-    /// <summary>GPU 3D renderer when available, vector renderer otherwise. Draws in sprite-box model units.</summary>
+    /// <summary>
+    /// A dog's character-sheet picture; for cats the GPU 3D renderer when available, the vector renderer otherwise.
+    /// Draws in sprite-box model units.
+    /// </summary>
     public static void Paint(DrawingContext context, Pet pet, float depth, bool inside = false)
     {
+        // Dogs are the pictures from their character sheets.
+        if (DogSprites.Has(pet))
+        {
+            if (!inside && pet.Hidden)
+            {
+                PetRenderer.DrawOverlays(context, pet, new Vec2(FootX, FootY));
+                return;
+            }
+            // The 3D rig is still posed (not drawn): it runs the animator's squash and stretch, and tells the
+            // overlays where the head is.
+            var rig = PetRenderer.BuildSdf(pet, depth);
+            DogSprites.Paint(context, pet, FootX, FootY, rig.Squash, inside);
+            if (!inside) PetRenderer.DrawOverlays(context, pet, new Vec2(FootX, FootY));
+            return;
+        }
+
         if (inside)
         {
             if (SdfPetRenderer.Enabled) SdfPetRenderer.PaintBody(context, pet, depth, FootX, FootY, BoxWidth, BoxHeight);

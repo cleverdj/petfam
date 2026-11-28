@@ -280,6 +280,56 @@ public static class PoseSheet
         AppLog.Write($"Motion sheet: {frame} frames, {cells.Count} drawn");
     }
 
+    /// <summary>
+    /// Every dog breed as the app draws it (rows), standing at eight headings, then walking (two steps), sitting,
+    /// asleep and swimming. Test option PETFAM_DOG_SHEET=1.
+    /// </summary>
+    public static void SaveDogSheet(string path)
+    {
+        var control = new DogSheetControl();
+        var size = new Size(DogSheetControl.Cell * DogSheetControl.Columns, DogSheetControl.Cell * Breed.Of(PetSpecies.Dog).Count());
+        control.Measure(size);
+        control.Arrange(new Rect(size));
+        using var rtb = new RenderTargetBitmap(new PixelSize((int)size.Width, (int)size.Height), new Vector(96, 96));
+        rtb.Render(control);
+        rtb.Save(path);
+    }
+
+    private sealed class DogSheetControl : Control
+    {
+        public const int Cell = 150;
+        public const int Columns = 13;
+
+        public override void Render(DrawingContext ctx)
+        {
+            ctx.FillRectangle(new SolidColorBrush(Color.FromRgb(0x4C, 0x8A, 0x5A)), new Rect(Bounds.Size));
+            var now = DateTime.UtcNow;
+            var row = 0;
+            foreach (var breed in Breed.Of(PetSpecies.Dog))
+            {
+                for (var col = 0; col < Columns; col++)
+                {
+                    var (heading, anim, walked) = col switch
+                    {
+                        < 8 => (col * 45f, "idle", 0f),
+                        8 => (0f, "walk", 1f),
+                        9 => (0f, "walk", 30f),
+                        10 => (90f, "sit", 0f),
+                        11 => (180f, "sleep", 0f),
+                        _ => (0f, "swim", 0f),
+                    };
+                    var pet = new Pet(PetSpecies.Dog, breed.Name, now, new Random(1), breed) { Position = Vec2.Zero, Heading = heading, TargetHeading = heading };
+                    pet.Growth = new Growth(now, Growth.AdultAt);
+                    pet.SetAnimation(anim);
+                    pet.AnimationTime = 0.9f;
+                    using var at = ctx.PushTransform(Matrix.CreateTranslation(col * Cell + Cell / 2 - PetSprite.FootX, row * Cell + Cell - 22 - PetSprite.FootY));
+                    PetSprite.Paint(ctx, pet, 1f);
+                }
+                row++;
+            }
+        }
+    }
+
     public static void Save(string path)
     {
         var control = new SheetControl();
