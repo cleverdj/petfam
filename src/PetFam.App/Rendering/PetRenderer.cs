@@ -521,6 +521,7 @@ public static class PetRenderer
         var pose = AnimatedPose(pet, d, cam, look, depth);
         BuildScene(scene, pet, d, style, pose, pet.AnimationTime);
         RememberHead(pet, cam, pose, scene);
+        LastPoses.GetValue(pet, _ => new StrongBox<Pose?>()).Value = pose;
 
         var list = new List<SdfPrim>(scene.Sdf.Count);
         list.AddRange(scene.Sdf.Where(p => p.K > 0));
@@ -554,6 +555,57 @@ public static class PetRenderer
     {
         var p = cam.Project(Squashed(pose, scene.HeadCenter));
         HeadSpots.GetValue(pet, _ => new StrongBox<Point>()).Value = new Point(p.X, p.Y);
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Pet, StrongBox<Pose?>> LastPoses = new();
+
+    /// <summary>
+    /// How far the 3D skeleton's joints are from where they are in a still pose, seen on screen (model units, x
+    /// right, y down). It lets a flat picture of the pet be moved by the same animation as the 3D body.
+    /// </summary>
+    public sealed class Puppet
+    {
+        public Point Shoulder, Hip, Head;
+        /// <summary>Head turn relative to the still pose, degrees: nose down, and towards the pet's left.</summary>
+        public double Pitch, Yaw;
+        public Point[] Feet = new Point[4];
+        /// <summary>Where each foot stands in the still pose: across the screen, and how near the viewer it is.</summary>
+        public double[] FootX = new double[4], FootNear = new double[4];
+        public double TailWag;
+        /// <summary>0 standing … 1 sitting or lying with the hind legs tucked.</summary>
+        public double Fold;
+    }
+
+    /// <summary>
+    /// The skeleton as last posed by <see cref="BuildSdf"/>, seen from <paramref name="viewHeading"/>, against the
+    /// still pose (standing, or sitting when <paramref name="sitting"/>) seen from <paramref name="stillHeading"/>.
+    /// </summary>
+    public static Puppet? PuppetOf(Pet pet, double viewHeading, double stillHeading, bool sitting)
+    {
+        if (!LastPoses.TryGetValue(pet, out var box) || box.Value is not { } pose) return null;
+        var d = DimsFor(pet);
+        var still = sitting ? SitPose(d, 0) : Standing(d);
+        var view = new Camera(viewHeading);
+        var rest = new Camera(stillHeading);
+        Point Delta(V3 now, V3 was)
+        {
+            var a = view.Project(now);       // the caller squashes the whole picture
+            var b = rest.Project(was);
+            return new Point(a.X - b.X, a.Y - b.Y);
+        }
+        var p = new Puppet
+        {
+            Shoulder = Delta(pose.Shoulder, still.Shoulder), Hip = Delta(pose.Hip, still.Hip), Head = Delta(pose.Head, still.Head),
+            Pitch = pose.HeadPitch, Yaw = pose.HeadYaw, TailWag = pose.TailWag, Fold = pose.Fold,
+        };
+        for (var i = 0; i < 4; i++)
+        {
+            var was = still.Feet[i] ?? new V3(i < 2 ? still.Shoulder.X : still.Hip.X, 0, 0);
+            p.Feet[i] = pose.Feet[i] is { } foot ? Delta(foot, was) : default;
+            p.FootX[i] = rest.Project(was).X;
+            p.FootNear[i] = rest.World(was).zr;
+        }
+        return p;
     }
 
     /// <summary>Centre of the head relative to the feet (model units, depth 1), as last drawn.</summary>

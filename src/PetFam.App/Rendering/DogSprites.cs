@@ -14,8 +14,8 @@ namespace PetFam.Desktop.Rendering;
 /// The dogs as drawn on their character sheets, moved like a paper puppet. Each breed has eleven pictures cut from
 /// its sheet by build/cut-dog-sheets.py: standing seen from five sides, sitting, walking, asleep and three faces.
 /// The pet's heading picks the side and its animation the picture; the picture is then laid on a grid and the grid
-/// is bent every frame, so the legs step, the head nods and tilts, the chest breathes and the tail end wags, all
-/// without changing a pixel of the drawing. Changing to another picture is a quick pinch-and-swap, like turning a puppet on its stick.
+/// follows the 3D skeleton of the pet every frame (the same animation the cats use), so the legs step, the body
+/// sits down and gets up and the head nods and turns, all without changing a pixel of the drawing. Changing to another picture is a quick pinch-and-swap, like turning a puppet on its stick.
 /// A breed without pictures (and every cat) is drawn by the 3D renderer instead.
 /// </summary>
 public static class DogSprites
@@ -60,9 +60,7 @@ public static class DogSprites
         public Sprite? Shown, Before;          // the picture on screen and the one it is fading from
         public bool ShownFlip, BeforeFlip;
         public double Fade = 1;                // 0 → 1 while fading from Before to Shown
-        public double Walk;                    // 0 standing … 1 walking, eased
-        public double Phase;                   // stride phase, radians
-        public double Lean, Sway, Nod, Wag;    // eased targets
+        public double Sway;                    // eased
     }
 
     private static readonly ConditionalWeakTable<Pet, State> States = new();
@@ -194,21 +192,34 @@ public static class DogSprites
 
     // ------------------------------------------------------------------ the pose
 
-    /// <summary>How the grid is bent this frame. Lengths are picture pixels, angles degrees.</summary>
-    private struct Bend
+    /// <summary>
+    /// How the grid is bent this frame: where the joints of the 3D skeleton have moved to, in picture pixels (x
+    /// right, y down, in the unmirrored picture), plus a few touches the skeleton does not show from the side.
+    /// </summary>
+    private sealed class Bend
     {
-        public double Walk, Phase;          // how much the legs step (0..1.5) and where in the stride they are
-        public double Bob;                  // the body rises, the feet stay down
+        public Point Shoulder, Hip, Head;
+        public double Pitch, Yaw;           // head turn, degrees
+        public Point[] Feet = new Point[4];
+        public double[] FootX = new double[4], FootNear = new double[4];
+        public bool Rigged;                 // false: only the breathing below
         public double Breath;               // share of the height the chest rises
         public double Sway;                 // the top leans sideways, the feet stay put (pixels at the top)
-        public double Nod;                  // the head turns about the neck: down in a side view, a tilt from the front
-        public double HeadX, HeadY;         // the head shifts
         public double Wag;                  // the tail end (or the hips) swings
     }
 
+    /// <summary>The heading each picture was drawn from (unmirrored).</summary>
+    private static double Drawn(string view) => view switch
+    {
+        "side" or "walk" => 0, "front34" => 135, "back34" => 315, "back" => 270, _ => 90,
+    };
+
+    private static double Wrap(double deg) => ((deg + 540) % 360 + 360) % 360 - 180;
+
     /// <summary>
     /// Draws the dog with its feet at (footX, footY), in sprite-box model units. <paramref name="squash"/> is the
-    /// cartoon squash and stretch the animator worked out (along the body, up, across).
+    /// cartoon squash and stretch the animator worked out (along the body, up, across). The 3D skeleton must have
+    /// been posed for this frame (PetRenderer.BuildSdf): the picture follows it.
     /// </summary>
     public static void Paint(DrawingContext ctx, Pet pet, double footX, double footY, float[] squash, bool inside)
     {
@@ -235,104 +246,26 @@ public static class DogSprites
             return;
         }
 
-        // Which picture, whether to mirror it, and how it moves.
+        // Which picture, and whether to mirror it. The skeleton says when the dog is down on its haunches.
         var heading = ((pet.Heading % 360) + 360) % 360;
         var left = heading is > 90 and < 270;
+        var fold = PetRenderer.PuppetOf(pet, 0, 0, false)?.Fold ?? 0;
         string view;
         bool flip;
-        var bend = new Bend();
-        double lean = 0, sx = 1, sy = 1, walk = 0, wag = 0, nod = 0, sway = 0;
+        double sx = 1, sy = 1, sway = 0;
         var shadow = 1.0;
-        var phase = st.Phase;
-        switch (anim)
-        {
-            case "sleep" or "doze" or "lie" or "wrestle" or "submit":
-                (view, flip) = ("sleep", left);
-                bend.Breath = 0.035 * Math.Sin(t * 1.5 + seed);                 // slow, deep breathing
-                if (anim == "wrestle") sway = 6 * Math.Sin(t * 7);
-                break;
-            case "sit" or "peek" or "pant" or "yawn" or "petted" or "groom" or "scratch" or "knead" or "box":
-                (view, flip) = ("sit", false);
-                bend.Breath = anim == "pant" ? 0.02 * Math.Sin(t * 13) : 0.014 * Math.Sin(t * 2.2 + seed);
-                nod = 2.5 * Math.Sin(t * 0.9 + seed) + 1.2 * Math.Sin(t * 2.3);  // the head never quite keeps still
-                wag = 0.35 * Burst(t, seed);
-                switch (anim)
-                {
-                    case "pant": bend.HeadY = 1.5 * Math.Sin(t * 13); wag = 0.6; break;
-                    case "petted": nod = 6 * Math.Sin(t * 3.4); bend.HeadY = 3 + 1.5 * Math.Sin(t * 6.8); wag = 1; sy = 0.97; break;
-                    case "scratch": nod = 5 + 4 * Math.Sin(t * 22); sway = 2 * Math.Sin(t * 22); break;
-                    case "groom": nod = 7 * Math.Sin(t * 3); bend.HeadY = 5 + 2 * Math.Sin(t * 6); break;
-                    case "yawn": bend.HeadY = -5 * Math.Sin(Math.Min(t, 2.0) / 2.0 * Math.PI); break;
-                    case "knead" or "box": sway = 4 * Math.Sin(t * 8); break;
-                }
-                break;
-            case "carried":
-                (view, flip) = ("front", false);
-                lean = 8 * Math.Sin(t * 3.2);
-                walk = 0.6;
-                phase = t * 6;                                                  // the legs dangle and paddle
-                shadow = 0;
-                break;
-            default:
-                (view, flip) = Facing(st, heading);
-                var side = view == "side";
-                var front = view is "front" or "back";
-                var moving = anim is "walk" or "run" or "stalk" or "swim";
-                bend.Breath = 0.012 * Math.Sin(t * 2.4 + seed);
-                if (moving)
-                {
-                    // Steps come with the ground covered, so the feet do not slide.
-                    var run = anim == "run";
-                    var stride = PetRenderer.DimsFor(pet).BodyLen * (run ? 0.38 : 0.25) * 2;
-                    phase = pet.Motion.Distance > 0 && anim != "swim" ? pet.Motion.Distance / stride * Math.PI : st.Phase + dt * (run ? 15 : 9);
-                    walk = run ? 1.45 : anim == "stalk" ? 0.7 : 1;
-                    var twice = 0.5 - 0.5 * Math.Cos(phase * 2);                // two footfalls to a stride
-                    bend.Bob = twice * (run ? 9 : 4);
-                    if (front) sway = (run ? 7 : 5) * Math.Sin(phase);          // a waddle from side to side
-                    else lean = (run ? 4 : 0) + 1.3 * Math.Sin(phase * 2 + 0.8);
-                    nod = front ? 3 * Math.Sin(phase - 0.5) : -2.2 * Math.Sin(phase * 2 + 1.4);
-                    if (run) sx = 1.03;
-                    wag = run ? 0.3 : 0.6;
-                }
-                else
-                {
-                    nod = 2.2 * Math.Sin(t * 0.8 + seed) + 1.0 * Math.Sin(t * 2.1);
-                    wag = 0.7 * Burst(t, seed);
-                    switch (anim)
-                    {
-                        case "shake": sway = 6 * Math.Sin(t * 30); nod = -7 * Math.Sin(t * 30); wag = 1; break;
-                        case "wiggle": wag = 1.6; sway = 2 * Math.Sin(t * 15); break;
-                        case "dig": walk = 0.9; phase = t * 16; lean = 7; nod = 10 + 3 * Math.Sin(t * 16); wag = 0.8; break;
-                        case "eat" or "sniff":
-                            nod = front ? 0 : 22 + 4 * Math.Sin(t * 9);
-                            bend.HeadY = front ? 9 + 3 * Math.Sin(t * 9) : 0;
-                            lean = front ? 0 : 5;
-                            wag = 0.8;
-                            break;
-                        case "playbow" or "stretch": lean = 13; nod = -12; sy = 0.95; wag = anim == "playbow" ? 1.6 : 0; break;
-                        case "hiss" or "startle" or "standover": sy = 1.05; wag = 0; nod = -4; break;
-                        case "pounce" or "bat": lean = -6; nod = -5; wag = 1; break;
-                    }
-                }
-                break;
-        }
+        var lying = anim is "sleep" or "doze" or "lie" or "wrestle" or "submit";
+        if (lying) (view, flip) = ("sleep", left);
+        else if (anim == "carried") (view, flip, shadow) = ("front", false, 0);
+        else if (fold > 0.5) (view, flip) = ("sit", false);
+        else (view, flip) = Facing(st, heading);
         if (!set.TryGetValue(view, out var sprite)) sprite = set["front"];
+        if (anim == "shake") sway = 6 * Math.Sin(t * 30);
+        if (anim == "wrestle") sway = 6 * Math.Sin(t * 7);
 
-        // Everything eases to where it is going, so starting, stopping and changing what it does are never a jump.
         var first = !st.Started;
         st.Started = true;
-        st.Walk = Ease(st.Walk, walk, 9, dt, first);
-        st.Lean = Ease(st.Lean, lean, 10, dt, first);
         st.Sway = Ease(st.Sway, sway, 14, dt, first);
-        st.Nod = Ease(st.Nod, nod, 12, dt, first);
-        st.Wag = Ease(st.Wag, wag, 6, dt, first);
-        st.Phase = phase;
-        bend.Walk = st.Walk;
-        bend.Phase = phase;
-        bend.Sway = st.Sway;
-        bend.Nod = st.Nod;
-        bend.Wag = st.Wag * 5.5 * Math.Sin(t * 15 + seed);
-        if (st.Walk < 0.02) bend.Bob = 0;
 
         // Changing to another picture: the dog draws in, the picture is swapped at the narrowest moment, and it
         // fills out again, like a paper puppet turned on its stick. The two are mixed only for an instant.
@@ -377,32 +310,57 @@ public static class DogSprites
         Rect? water = swim ? new Rect(footX - 400, footY - 400, 800, 400) : null;
         var sink = swim ? sprite.H * k * 0.42 + 2 * Math.Sin(t * 3) : 0;
 
-        Matrix Place(Sprite s, bool mirrored)
+        // The picture follows the skeleton as it would look from where the picture was drawn, turned as far as the
+        // dog has turned past that. So the head, back and feet shift against each other as it turns, as in 3D.
+        Bend Follow(Sprite s, bool mirrored)
         {
-            // Feet at the origin: mirror, size, squash, lean about the feet, then put the feet on the ground.
-            var facing = s.Dir == 0 ? 1 : s.Dir * (mirrored ? -1 : 1);
-            return Matrix.CreateTranslation(-s.FootX * s.W, -s.Bottom)
-                   * Matrix.CreateScale(mirrored ? -k : k, k)
-                   * Matrix.CreateScale(sx, sy)
-                   * Matrix.CreateRotation(st.Lean * facing * Math.PI / 180)
-                   * Matrix.CreateTranslation(footX, footY - lift + sink);
+            var b = new Bend { Sway = st.Sway };
+            if (s.View == "sleep")
+            {
+                b.Breath = 0.035 * Math.Sin(t * 1.5 + seed);                    // slow, deep breathing
+                return b;
+            }
+            var drawn = Drawn(s.View);
+            var own = mirrored ? 180 - heading : heading;                       // the heading in the unmirrored picture
+            var off = Wrap(own - drawn);
+            var seen = s.View == "sit" ? drawn + 20 * Math.Sin(off * Math.PI / 180)
+                : anim == "carried" ? drawn : drawn + Math.Clamp(off, -32, 32);
+            if (PetRenderer.PuppetOf(pet, seen, drawn, s.View == "sit") is not { } p) return b;
+            Point Px(Point m) => new(m.X / k, m.Y / k);
+            b.Rigged = true;
+            b.Shoulder = Px(p.Shoulder);
+            b.Hip = Px(p.Hip);
+            b.Head = Px(p.Head);
+            b.Pitch = p.Pitch;
+            b.Yaw = p.Yaw;
+            b.FootX = p.FootX;
+            b.FootNear = p.FootNear;
+            // The drawn legs are stubbier than the skeleton has them: their steps are scaled down to fit.
+            var legs = Math.Clamp((s.Bottom - s.LegTop) * k / (PetRenderer.DimsFor(pet).ShoulderH * 0.8), 0.35, 1);
+            for (var i = 0; i < 4; i++) b.Feet[i] = new Point(p.Feet[i].X / k * legs, p.Feet[i].Y / k * legs);
+            b.Breath = 0.008 * Math.Sin(t * 2.4 + seed);
+            b.Wag = Math.Min(p.TailWag, 4.5) * 1.5 * Math.Sin(t * 15 + seed);
+            return b;
         }
 
-        var ops = new List<(Layer Layer, Matrix At)>(2);
+        Matrix Place(Sprite s, bool mirrored) =>
+            // Feet at the origin: mirror, size, squash, then put the feet on the ground.
+            Matrix.CreateTranslation(-s.FootX * s.W, -s.Bottom)
+            * Matrix.CreateScale(mirrored ? -k : k, k)
+            * Matrix.CreateScale(sx, sy)
+            * Matrix.CreateTranslation(footX, footY - lift + sink);
+
         if (fading)
         {
             var old = (byte)(255 * (1 - Step(0.5, 0.62, st.Fade)));
             var fresh = (byte)(255 * Step(0.38, 0.5, st.Fade));
-            if (old > 0) ops.Add((new Layer(st.Before!.Shader, Warp(st.Before, bend), st.Before.Tex, old), Place(st.Before, st.BeforeFlip)));
-            if (fresh > 0) ops.Add((new Layer(sprite.Shader, Warp(sprite, bend), sprite.Tex, fresh), Place(sprite, flip)));
+            if (old > 0)
+                ctx.Custom(new Op(new[] { new Layer(st.Before!.Shader, Warp(st.Before, Follow(st.Before, st.BeforeFlip)), st.Before.Tex, old) }, Place(st.Before, st.BeforeFlip), water));
+            if (fresh > 0)
+                ctx.Custom(new Op(new[] { new Layer(sprite.Shader, Warp(sprite, Follow(sprite, flip)), sprite.Tex, fresh) }, Place(sprite, flip), water));
         }
-        else ops.Add((new Layer(sprite.Shader, Warp(sprite, bend), sprite.Tex, 255), Place(sprite, flip)));
-        foreach (var (layer, at) in ops)
-            ctx.Custom(new Op(new[] { layer }, at, water));
+        else ctx.Custom(new Op(new[] { new Layer(sprite.Shader, Warp(sprite, Follow(sprite, flip)), sprite.Tex, 255) }, Place(sprite, flip), water));
     }
-
-    /// <summary>Wagging comes in bursts: a few seconds on, a few off.</summary>
-    private static double Burst(double t, double seed) => Smooth(Math.Clamp(Math.Sin(t * 0.7 + seed * 3) * 2 + 0.4, 0, 1));
 
     private static double Ease(double from, double to, double rate, double dt, bool snap) =>
         snap ? to : to + (from - to) * Math.Exp(-rate * dt);
@@ -411,32 +369,42 @@ public static class DogSprites
 
     private static double Step(double a, double b, double x) => Smooth((x - a) / (b - a));
 
-    /// <summary>The grid's corners for this frame, in picture pixels.</summary>
-    private static SKPoint[] Warp(Sprite s, in Bend b)
+    /// <summary>The corners of the grid for this frame, in picture pixels.</summary>
+    private static SKPoint[] Warp(Sprite s, Bend b)
     {
         var pts = new SKPoint[(Cols + 1) * (Rows + 1)];
         double w = s.W, h = s.H;
         var legs = s.Legs;
         var legH = s.Bottom - s.LegTop;
-        var hasLegs = legs.Length > 0 && b.Walk > 0.001;
         var sleeping = s.View == "sleep";
+        var sitting = s.View == "sit";
 
-        // How far each leg's foot is from where it stands: forward and back along the way the dog faces, and up.
-        Span<double> footX = stackalloc double[legs.Length];
-        Span<double> footY = stackalloc double[legs.Length];
-        if (hasLegs)
+        // Each drawn leg follows the foot of the skeleton that stands nearest to it across the picture; where two
+        // feet stand behind one another (seen from the front), the one nearer the viewer.
+        Span<Point> foot = stackalloc Point[legs.Length];
+        var stepping = b.Rigged && legs.Length > 0;
+        if (stepping)
         {
-            var reach = Math.Min(legH * 0.5, 17) * (s.Dir == 0 ? 0 : s.View == "side" ? 1 : 0.6);
-            var raise = Math.Min(legH * (s.Dir == 0 ? 0.42 : 0.3), 13);
+            double lo = legs[0].Left, hi = legs[^1].Right;
+            double rlo = b.FootX.Min(), rhi = b.FootX.Max(), nlo = b.FootNear.Min(), nhi = b.FootNear.Max();
             for (var i = 0; i < legs.Length; i++)
             {
-                var p = b.Phase + (i % 2) * Math.PI;                    // neighbouring legs step in turn
-                footX[i] = s.Dir * reach * Math.Cos(p) * b.Walk;
-                footY[i] = -raise * Math.Max(0, -Math.Sin(p)) * Math.Min(b.Walk, 1.2);
+                var at = ((legs[i].Left + legs[i].Right) / 2 - lo) / Math.Max(1, hi - lo);
+                var best = 0;
+                var cost = double.MaxValue;
+                for (var j = 0; j < 4; j++)
+                {
+                    var c = Math.Abs((b.FootX[j] - rlo) / Math.Max(0.01, rhi - rlo) - at)
+                            - 0.15 * (b.FootNear[j] - nlo) / Math.Max(0.01, nhi - nlo);
+                    if (c < cost) (cost, best) = (c, j);
+                }
+                // A stubby leg can only reach so far before it is drawn out into a spike.
+                foot[i] = new Point(Math.Clamp(b.Feet[best].X, -0.6 * legH, 0.6 * legH), Math.Clamp(b.Feet[best].Y, -0.5 * legH, 0.12 * legH));
             }
         }
 
-        // The head: where it is in the picture and the neck it turns about.
+        // The head: where it is in the picture and the neck it turns about. It moves a little less than the head of
+        // the skeleton (the drawn head is far bigger), and never down through the floor.
         var (pivotX, pivotY) = s.View switch
         {
             "side" or "walk" => (0.58 * w, 0.58 * h),
@@ -444,8 +412,13 @@ public static class DogSprites
             "back34" => (0.55 * w, 0.58 * h),
             _ => (0.5 * w, 0.62 * h),
         };
-        var nod = b.Nod * (s.Dir == 0 ? 1 : s.Dir) * Math.PI / 180;
+        var headX = b.Shoulder.X + Math.Clamp((b.Head.X - b.Shoulder.X) * 0.55, -0.07 * w, 0.07 * w);
+        var headY = b.Shoulder.Y + Math.Clamp((b.Head.Y - b.Shoulder.Y) * 0.55, -0.08 * h, 0.11 * h);
+        // Seen from the side the head nods about the neck; seen from the front (or behind) it turns, which shows
+        // as the face sliding across.
+        var nod = s.Dir == 0 ? 0 : Math.Clamp(b.Pitch * 0.4, -12, 14) * s.Dir * Math.PI / 180;
         var (cos, sin) = (Math.Cos(nod) - 1, Math.Sin(nod));
+        if (s.Dir == 0) headX += Math.Sin(Math.Clamp(b.Yaw, -50, 50) * Math.PI / 180) * 0.09 * w * (s.View == "back" ? -1 : 1);
 
         for (var r = 0; r <= Rows; r++)
         for (var c = 0; c <= Cols; c++)
@@ -466,6 +439,29 @@ public static class DogSprites
             var g = legH > 1 ? Smooth((y - s.LegTop) / legH) : 0;
             var up = Math.Max(0, s.Bottom - y);
 
+            // The trunk follows the shoulders at its front end and the hips at its rear.
+            if (b.Rigged)
+            {
+                var front = s.View switch
+                {
+                    "side" or "walk" => Math.Clamp((u - 0.2) / 0.42, 0, 1),
+                    "front34" => Math.Clamp((0.74 - u) / 0.4, 0, 1),
+                    "back34" => Math.Clamp((u - 0.25) / 0.4, 0, 1),
+                    "back" => 0.25,
+                    "sit" => 1 - Step(0.62, 0.92, v),
+                    _ => 0.75,
+                };
+                dx += b.Hip.X + (b.Shoulder.X - b.Hip.X) * front;
+                dy += b.Hip.Y + (b.Shoulder.Y - b.Hip.Y) * front;
+                if (sitting)
+                {
+                    // Sitting, the seat stays on the ground.
+                    var seat = Step(0.78, 1, v);
+                    dx *= 1 - seat;
+                    dy *= 1 - seat;
+                }
+            }
+
             // Breathing: the chest rises and the sides draw in a touch; asleep, the middle swells.
             if (sleeping)
             {
@@ -477,17 +473,14 @@ public static class DogSprites
                 dy -= b.Breath * up;
                 dx -= b.Breath * 0.5 * (x - w / 2) * (1 - g);
             }
-
-            // The body rides up and down on the legs and leans; the feet stay where they stand.
-            dy -= b.Bob * (1 - g);
             dx += b.Sway * (up / h);
 
-            // The head turns about the neck.
-            if (head > 0)
+            // The head goes where the head of the skeleton goes, and turns about the neck.
+            if (head > 0 && b.Rigged)
             {
                 double rx = x - pivotX, ry = y - pivotY;
-                dx += head * (cos * rx - sin * ry + b.HeadX);
-                dy += head * (sin * rx + cos * ry + b.HeadY);
+                dx += head * (headX - dx + cos * rx - sin * ry);
+                dy += head * (headY - dy + sin * rx + cos * ry);
             }
 
             // The tail end swings: up and down seen from the side, the hips from side to side seen from the front.
@@ -505,22 +498,21 @@ public static class DogSprites
                 }
             }
 
-            // The legs step. Between two legs the grid follows both, so the belly between them stretches smoothly.
-            if (hasLegs && g > 0)
+            // The legs: at the top they go with the body, at the bottom with the feet of the skeleton. Between two
+            // legs the grid follows both, so the belly between them stretches smoothly.
+            if (stepping && g > 0)
             {
-                double fx, fy;
+                Point f;
                 var i = 0;
                 while (i < legs.Length - 1 && x > legs[i].Right) i++;
-                if (x >= legs[i].Left || i == 0) (fx, fy) = (footX[i], footY[i]);
+                if (x >= legs[i].Left || i == 0) f = foot[i];
                 else
                 {
-                    var gap = (x - legs[i - 1].Right) / Math.Max(1, legs[i].Left - legs[i - 1].Right);
-                    gap = Math.Clamp(gap, 0, 1);
-                    fx = footX[i - 1] + (footX[i] - footX[i - 1]) * gap;
-                    fy = footY[i - 1] + (footY[i] - footY[i - 1]) * gap;
+                    var gap = Math.Clamp((x - legs[i - 1].Right) / Math.Max(1, legs[i].Left - legs[i - 1].Right), 0, 1);
+                    f = new Point(foot[i - 1].X + (foot[i].X - foot[i - 1].X) * gap, foot[i - 1].Y + (foot[i].Y - foot[i - 1].Y) * gap);
                 }
-                dx += fx * g;
-                dy += fy * g;
+                dx += (f.X - dx) * g;
+                dy += (f.Y - dy) * g;
             }
 
             pts[r * (Cols + 1) + c] = new SKPoint((float)(x + dx), (float)(y + dy));

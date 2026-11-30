@@ -318,7 +318,7 @@ public static class PoseSheet
         public static readonly (string Anim, float Heading, float TurnTo, string Then)[] Acts =
         {
             ("walk", 0f, 0f, ""), ("walk", 90f, 90f, ""), ("walk", 135f, 135f, ""), ("walk", 315f, 315f, ""), ("run", 0f, 0f, ""),
-            ("idle", 0f, 0f, ""), ("eat", 0f, 0f, ""), ("idle", 0f, 180f, ""), ("idle", 90f, 90f, "sit"), ("sleep", 0f, 0f, ""),
+            ("idle", 0f, 0f, "playbow"), ("idle", 0f, 0f, "eat"), ("idle", 0f, 180f, ""), ("idle", 90f, 90f, "sit"), ("sleep", 0f, 0f, ""),
         };
 
         private readonly Breed _breed;
@@ -344,7 +344,7 @@ public static class PoseSheet
                     {
                         pet.SetAnimation(then.Length > 0 && f >= 4 ? then : anim);
                         if (anim is "walk" or "run") pet.Motion.Step(pet, way * 1000f, cruise, dt);
-                        if (turnTo != heading && f >= 2) pet.Heading = Math.Min(turnTo, pet.Heading + 30f);
+                        if (turnTo != heading && f >= 2) pet.Heading = Math.Min(turnTo, pet.Heading + 9f);
                         pet.AnimationTime += dt;
                         pet.Motion.EndFrame(pet, dt, 1f);
                         using var at = ctx.PushTransform(Matrix.CreateScale(1.5, 1.5) * Matrix.CreateTranslation(f * Cell + Cell / 2 - PetSprite.FootX * 1.5, row * Cell + Cell - 24 - PetSprite.FootY * 1.5));
