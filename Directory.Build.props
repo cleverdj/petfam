@@ -6,7 +6,7 @@
     <LangVersion>latest</LangVersion>
     <RootNamespace>$(MSBuildProjectName)</RootNamespace>
     <Deterministic>true</Deterministic>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
     <Product>PetFam</Product>
     <Company>PetFam</Company>
   </PropertyGroup>

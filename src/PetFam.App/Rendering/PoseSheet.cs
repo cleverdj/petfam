@@ -295,6 +295,67 @@ public static class PoseSheet
         rtb.Save(path);
     }
 
+    /// <summary>
+    /// Dog motion filmstrip: rows are things a dog does (walking seen from three sides, running, standing, eating,
+    /// turning round, sitting down), columns are frames a fifteenth of a second apart. Test option PETFAM_DOG_MOTION
+    /// (a breed id, or 1 for the corgi).
+    /// </summary>
+    public static void SaveDogMotion(string path, string breedId)
+    {
+        var control = new DogMotionControl(Breed.Of(PetSpecies.Dog).FirstOrDefault(b => b.Id == breedId) ?? Breed.Of(PetSpecies.Dog).First(b => b.Id == "corgi"));
+        var size = new Size(DogMotionControl.Cell * DogMotionControl.Frames, DogMotionControl.Cell * DogMotionControl.Acts.Length);
+        control.Measure(size);
+        control.Arrange(new Rect(size));
+        using var rtb = new RenderTargetBitmap(new PixelSize((int)size.Width, (int)size.Height), new Vector(96, 96));
+        rtb.Render(control);
+        rtb.Save(path);
+    }
+
+    private sealed class DogMotionControl : Control
+    {
+        public const int Cell = 170;
+        public const int Frames = 12;
+        public static readonly (string Anim, float Heading, float TurnTo, string Then)[] Acts =
+        {
+            ("walk", 0f, 0f, ""), ("walk", 90f, 90f, ""), ("walk", 135f, 135f, ""), ("walk", 315f, 315f, ""), ("run", 0f, 0f, ""),
+            ("idle", 0f, 0f, ""), ("eat", 0f, 0f, ""), ("idle", 0f, 180f, ""), ("idle", 90f, 90f, "sit"), ("sleep", 0f, 0f, ""),
+        };
+
+        private readonly Breed _breed;
+
+        public DogMotionControl(Breed breed) => _breed = breed;
+
+        public override void Render(DrawingContext ctx)
+        {
+            ctx.FillRectangle(new SolidColorBrush(Color.FromRgb(0x4C, 0x8A, 0x5A)), new Rect(Bounds.Size));
+            const float dt = 1f / 15f;
+            var now = DateTime.UtcNow;
+            PetRenderer.FixedDt = dt;
+            try
+            {
+                for (var row = 0; row < Acts.Length; row++)
+                {
+                    var (anim, heading, turnTo, then) = Acts[row];
+                    var pet = new Pet(PetSpecies.Dog, _breed.Name, now, new Random(1), _breed) { Position = Vec2.Zero, Heading = heading, TargetHeading = heading };
+                    pet.Growth = new Growth(now, Growth.AdultAt);
+                    var cruise = PetSpecies.Dog.WalkSpeed() * (anim == "run" ? PetSpecies.Dog.RunMultiplier() : 1f);
+                    var way = new Vec2(MathF.Cos(heading * MathF.PI / 180), MathF.Sin(heading * MathF.PI / 180));
+                    for (var f = 0; f < Frames; f++)
+                    {
+                        pet.SetAnimation(then.Length > 0 && f >= 4 ? then : anim);
+                        if (anim is "walk" or "run") pet.Motion.Step(pet, way * 1000f, cruise, dt);
+                        if (turnTo != heading && f >= 2) pet.Heading = Math.Min(turnTo, pet.Heading + 30f);
+                        pet.AnimationTime += dt;
+                        pet.Motion.EndFrame(pet, dt, 1f);
+                        using var at = ctx.PushTransform(Matrix.CreateScale(1.5, 1.5) * Matrix.CreateTranslation(f * Cell + Cell / 2 - PetSprite.FootX * 1.5, row * Cell + Cell - 24 - PetSprite.FootY * 1.5));
+                        PetSprite.Paint(ctx, pet, 1f);
+                    }
+                }
+            }
+            finally { PetRenderer.FixedDt = null; }
+        }
+    }
+
     private sealed class DogSheetControl : Control
     {
         public const int Cell = 150;
